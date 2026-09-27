@@ -64,6 +64,11 @@ fillIntensity: 0.3          // 补光 DirectionalLight(-5, 4, -4)，不投影
 | cat | `cat` | cat | 猫，**在 chair（Sketchfab_model）子树内**；命中优先级高于 chair（点猫只出气泡） |
 | note | `note` | note | 便签；网格 `Sweep_Mat_0`（含 board / page 两个材质），写字只换材质名 `page` 的贴图 |
 | screen.001 (tv) | `screen001` → 后备 `screen.001` | **screen001** | ⚠️ GLTFLoader 的 `sanitizeNodeName` 会删掉节点名里的 `.`，GLB 里的 `screen.001` 进场景后叫 **screen001**；只写 `screen.001` 永远找不到（两个名字都已列入后备） |
+| watering（浇花壶） | `watering top` → 后备 | **polySurface18_water_0**（壶身，water/rubber/grass/iron）+ **top**（壶顶/壶嘴，iron） | 无 watering 父级；壶身与壶顶是**场景根平级节点**，代码新建临时 `wateringPivot`（Group）把两者 `attach` 到一起，整体平移/倾倒才不脱节；**命中区 = 整个 `wateringPivot` 子树（壶身 + 壶顶，点任意部位都触发）** |
+| plant | `plant.001` → 后备 | **PLANT**（lambert2） | GLB 里没有 `plant.001`，只有平级的 `plant`（potter/flower）与 `PLANT`；`OBJECT_NAMES.plant = ['plant.001','PLANT','plant']` 按顺序匹配到 **PLANT** |
+| record | `record` → 后备 | 无 record 父级；**player / run / cover** 都是场景根平级节点 | Blender 集合 record 不导出为节点（record book / record table001 是同名前缀的展示物，不参与交互） |
+| light（台灯） | `light` → 后备 | **lit**（灯罩，Ceramic）+ **Object_7.001**（灯座，进场景后叫 **Object_7001**） | 两个平级节点都算命中区；发光部件取第一个命中的 `lit` |
+| photo（frameset） | 名字含 `photo` 的 Mesh | **photo / photo.001 … photo.007**（共 8 张） | Blender 集合 frameset 不导出为节点；遍历全树把名字含 `photo` 的 Mesh 全部注册（`.001` 进场景后变 `photo001`，仍含关键词） |
 
 > 若以后重新导出带规范 chair/clock/box 节点的模型，无需改代码即可生效（名单按顺序匹配）。
 
@@ -80,6 +85,11 @@ fillIntensity: 0.3          // 补光 DirectionalLight(-5, 4, -4)，不投影
 | 7 | cat | 点击猫（chair 子树内）：猫头顶弹出 HTML 对话气泡（挂 `#ui-layer` 覆盖层，每帧把猫头顶世界坐标 `project(camera)` 成屏幕坐标跟随，2.5s 后 CSS 淡出）；**命中 cat 的 Mesh 时只出气泡、不触发 chair 转身** | 一次性（不翻转状态，可重复点） | CAT_BUBBLE_TEXT="喵o(=•ェ•=)m"，CAT_BUBBLE_DURATION=2.5，CAT_BUBBLE_OFFSET_RATIO=0.08 |
 | 8 | note | 点击便签：先算「观赏位」（相机位置 + 视线方向 × NOTE_VIEW_DISTANCE），位置/缩放/朝向一起 easeInOutCubic 平滑移过去（朝向用「纸面法线对准镜头」的四元数 slerp，且移动/停留期间每帧重算，镜头被拖动时便签始终正对）→ 到位后 CanvasTexture 逐字手写 hello（每字母 0.4s 描边）→ 停留 2.5s → 位置/朝向/缩放整体缓动回原位、墨迹同步淡出（transform 全套精确复位） | 一次性（状态机 idle→moving→writing→holding→returning，期间点击忽略） | NOTE_VIEW_DISTANCE=1.2（米，太近会被近平面裁），NOTE_VIEW_SCALE=1.55（纸面 0.311m×0.433m，实测占屏高≈75%），NOTE_MOVE/RETURN_DURATION=0.8，NOTE_HOLD_DURATION=2.5，NOTE_LETTER_DURATION=0.4，NOTE_PAGE_MATERIAL='page'，NOTE_TEXT_UP_LOCAL=(0,0,-1)（文字朝上=局部 -Z，由 UV 反推），NOTE_FLIP_FACE=false（看到纸背就改 true） |
 | 9 | screen001 (tv) | 点击电视屏幕：播放 /tv.mp4（VideoTexture，`muted` + `loop`），再点暂停并恢复原贴图；map 与 emissiveMap 一起换（屏幕有自发光）；材质已克隆避免共享污染 | 开关式 | TV_VIDEO_URL='/tv.mp4'，TV_FIT_UV_RECT=true（按屏幕 UV 子区域铺满视频），TV_TEXTURE_ROTATION=-π/2（画面顺时针转 90°，方向不对只改这个常量），加载失败只 `warn` 提示、恢复原图、本次点击不生效 |
+| 10 | watering（浇花壶） | 点击壶的**任意部位**（命中区 = 整个 `wateringPivot` 子树：壶身 `polySurface18_water_0` + 壶顶 `top`）：壶沿缓动曲线飘到 **plant 的右上方**（悬浮点 = plant.001 世界包围盒中心 + `WATERING_HOVER_OFFSET`，同时偏航让壶嘴对准植物）→ 绕自身局部轴下压约 40° 倾倒 → THREE.Points 水滴从壶嘴射出（受重力下落，落到植物包围盒顶面高度即消失）→ 壶身回正 + 飘回原位精确复位。**喷水结束后通过事件总线 `emit('wateringDone')` 自动触发一次植物抖动**（两交互解耦，互不直接引用） | 一次性（状态机 idle→floating→pouring→spraying→restoring，期间点击忽略） | WATER_MOVE_DURATION=1.2，**WATERING_HOVER_OFFSET=(0.45,0.55,0)（plant 包围盒中心的世界坐标偏移：右改 X、上改 Y）**，WATER_APPROACH_YAW=true，WATER_POUR_ANGLE=40°，**WATER_POUR_AXIS='z' / WATER_POUR_SIGN=+1（倾倒轴与方向，压反了就改）**，WATER_POUR_DURATION=0.5，WATER_SPRAY_DURATION=3，WATER_RETURN_DURATION=0.8；**WATER_EMIT_OFFSET_LOCAL=(-0.18,0.08,0) / WATER_EMIT_DIRECTION_LOCAL=(-0.3,-1,0)（发射点与初速度方向，按实际模型微调）**，WATER_PARTICLE_COUNT=300，WATER_EMIT_RATE=90，WATER_PARTICLE_SPEED=1.1，WATER_GRAVITY=-6.5，WATER_PARTICLE_SIZE=0.022，WATER_PARTICLE_COLOR=0x9fd8ff（淡蓝半透明） |
+| 11 | plant（植物） | 点击植物：绕自身局部 **X、Z** 两轴小幅高频抖动，幅度按指数衰减包络从 0.06rad 衰到 0（阻尼效果），X/Z 相位错开更自然，结束精确复位。也被浇花完成事件自动触发 | 一次性（状态机 idle→shaking，期间点击忽略） | PLANT_SHAKE_AMPLITUDE=0.06，**PLANT_SHAKE_FREQUENCY=3.96（原 7.2 太机械，降到 55%）**，PLANT_SHAKE_DURATION=1.5，**PLANT_SHAKE_DECAY=4（指数衰减系数 k，包络 = e^(-k·t) 纯指数，开头明显、尾部柔和渐弱）**，PLANT_SHAKE_PHASE=π/2（= 90°，X/Z 两方向不同步），PLANT_SHAKE_AXIS_X='x' / PLANT_SHAKE_AXIS_Z='z' |
+| 12 | record（唱片机） | **点击分发按命中物体名区分**：命中 `player` 或 `run` → 播放开关（**player 绕自身原点旋转固定 10°（PLAYER_ROTATE_ANGLE）**，0.8s easeInOutCubic；run 渐启渐停自转≈1 转/秒；播放期间在 record 上方生成 5 个彩色音符 Sprite（CanvasTexture 画 ♪ ♫），正弦跳动 + 缓慢上升 + 淡出循环补充；停止时 player 转回、run 减速到整圈归零、音符清空）；命中 `cover` → **独立开关**，绕自身局部铰链轴开约 61.875°、再点平滑合回（与播放状态互不干扰） | 开关式（player/run 播放态、cover 开合态各自独立） | RECORD_SPIN_SPEED=2π，**RECORD_SPIN_AXIS='z'（实测局部 Z → 世界竖直，唱盘法线）**，RECORD_SPIN_SIGN=+1，RECORD_SPIN_UP/DOWN_DURATION=1.2/2；唱臂：**RECORD_PLAYER_ROTATE_AXIS='z'（局部 Z → 世界竖直，水平面内摆动）**，RECORD_PLAYER_ROTATE_DURATION=0.8，**PLAYER_ROTATE_ANGLE=-Math.PI/18（固定 10°，方向与幅度都在这一个常量里调，取负 = 反向；已不再按几何算落点）**；**RECORD_COVER_AXIS='y'（实测局部 Y → 世界 Z，水平铰链边）/ RECORD_COVER_SIGN=-1（方向正确，本次未动）**，**RECORD_COVER_ANGLE=61.875°（110° × 0.75 × 0.75，约最初 0.56 倍）**，RECORD_COVER_DURATION=0.7；音符：RECORD_NOTE_COUNT=5，RECORD_NOTE_SYMBOLS=['♪','♫']，RECORD_NOTE_COLORS 5 色，RECORD_NOTE_LIFETIME=2.4 |
+| 13 | light（台灯） | 点击灯罩或灯座：**开**→灯罩材质 emissive 设暖黄 0xffc26b、emissiveIntensity 从 0 渐变到 1.5（0.5s），同时在灯罩世界中心加一盏暖黄 PointLight 强度渐变到 2；**关**→两者渐变归零并精确还原原材质状态 | 开关式 | LIGHT_EMISSIVE_COLOR=0xffc26b，LIGHT_EMISSIVE_MAX=1.5，LIGHT_POINT_INTENSITY=2，LIGHT_POINT_DISTANCE=4，LIGHT_TRANSITION_DURATION=0.5；材质已克隆并保存原 `emissive/emissiveIntensity` 引用，关闭时还原 |
+| 14 | photo（相框） | 点击 frameset 里任意一张照片：**与 note 同思路「运到镜头前」**——沿视线方向移到相机前方（相机位置 + 视线方向 × `PHOTO_VIEW_DISTANCE`），朝向用「照片法线对准镜头」的四元数 slerp（每帧重算，镜头被拖动时始终正对）+ 后仰角，放大到基本铺满屏幕；**没有写字动画，到观赏位停留直到再次点击**，再点一次平滑回原位（transform 精确复位）。**同时只允许一张处于观赏状态**，点第二张时第一张自动回位 | 一次性状态机（idle→moving→holding→returning，moving/holding 时再点=回位，returning 途中忽略点击） | PHOTO_NAME_KEYWORD='photo'（按关键词批量注册），**PHOTO_VIEW_DISTANCE=1.3**，**PHOTO_VIEW_SCALE=3**（放大倍数，实测占屏比例后微调），**PHOTO_VIEW_TILT=0.21**（后仰角，方向反了改负值），PHOTO_MOVE_DURATION=0.8，PHOTO_RETURN_DURATION=0.8；PHOTO_FORWARD_LOCAL=(0,0,1)（正面）/ PHOTO_UP_LOCAL=(0,1,0)（朝上）；贴图用 GLB 自带的，不换图 |
 
 > **cat 气泡**：`catBubble` 是 `#ui-layer` 里的 `div.cat-bubble`（白底圆角 + `::after` 小尾巴 + opacity 过渡淡入淡出）。锚点取猫世界包围盒顶面中心并转成 cat 局部坐标（`localAnchor`），每帧 `localToWorld → project(camera)` 得到屏幕坐标，所以猫随椅子转身时气泡跟着移动；位置写成 `transform: translate(x,y) translate(-50%,-100%)`，让气泡底边中点（尾巴）贴住猫头顶。**点击优先级靠绑定顺序保证**：`bindMeshes` 先绑 cat、再绑 chair，`meshToTarget` 先到先得，射线命中猫的 Mesh 就只返回 cat。
 >
@@ -94,12 +104,21 @@ fillIntensity: 0.3          // 补光 DirectionalLight(-5, 4, -4)，不投影
 
 > 风扇实现要点：**风叶旋转全代码只有一行** `blades.rotation.z = initialRotationZ + angle`；`initialRotationZ` 在加载时记录，`angle` 为相对初始值的累计角度（开启时按转速增长，关闭时缓动到「沿原转向的下一个 2π 整数倍」再归零，归零处与初始朝向完全重合、无视觉跳变，从而精确复位）。**禁止**四元数 / `quaternion.multiply` / 任何带动 x、y 轴的写法，也**禁止** `rotation.z +=` 无基准累加。验证日志：`[fan] rotation.x/y/z ... x/y 未变=true`，开启时 z 持续增长、x/y 恒为初始值，关闭减速后 z 回到初始值。开关切换瞬间记录当前转速/摇头幅度作为缓动起点（easeInOutCubic），中途反复切换也连续无跳变。当前 GLB 无 fan 分组，head/blades/base 三者都算命中区；以后导出规范结构 `fan → base → head` 后自动改为整棵 fan 子树（head/blades 会在 fan 子树内查找，避免与其他模型同名节点误绑）。
 
+> **新增交互（#10–#14）要点**：
+> - **Blender 集合不导出为节点**：`record` / `frameset` 这两个集合在 GLB 里**不存在同名节点**，里面的部件（player / run / cover、photo*）都是**场景根平级节点**。所以按「部件名」查找，而非找 record / frameset 父级。加载时 `logSubtreeNames()` 会 `console.log` 打印这些子树的实测节点名（record 的 player/run/cover、frameset 的 photo 列表、watering/plant/light 子树），换模型后**先看控制台实测名**再决定是否改 `OBJECT_NAMES`。
+> - **浇花壶两部件要合成一个整体**：壶身 `polySurface18_water_0` 与壶顶 `top` 是平级节点，代码新建临时 Group `wateringPivot`（加到 `room` 下）把两者 `attach`（保持世界变换），之后整体平移/倾倒才不脱节。复位基准 = pivot 的初始 position/quaternion。水滴粒子用 `THREE.Points`（挂在场景根 `fxRoot`，世界坐标），发射点/方向由 `WATER_EMIT_OFFSET_LOCAL` / `WATER_EMIT_DIRECTION_LOCAL`（pivot 局部空间）每帧按 `matrixWorld` 变换得到；落到「植物包围盒顶面世界高度」或超时即隐藏（挪到 y=-9999）。
+> - **两交互解耦**：喷水结束后 `interactionEvents.emit('wateringDone')`，植物抖动通过 `interactionEvents.on('wateringDone', startPlantShake)` 订阅——两段代码互不引用。
+> - **唱片机播放态与开盖态独立**：`recordState`（player/run）与 `coverState` 是两个独立开关，互不干扰。`run` 自转**只绕局部 Z 轴**（实测局部 Z → 世界竖直 = 唱盘法线），关闭时减速到「沿原转向的下一个 2π 整数倍」再归零 → 精确复位；音符 Sprite 播放时循环补充、停止时清空并 dispose。
+> - **台灯先存引用再改材质**：克隆灯罩材质（避免污染 GLB 共享材质），保存原 `emissive` / `emissiveIntensity`，关闭时精确还原；暖黄 PointLight 初始强度 0，随开关渐变（不瞬间点亮）。
+> - **相框「运到镜头前」+ 互斥**：8 张 photo 各自独立开关，点第二张时把第一张 `active=false` 实现「同时只允许一张观赏」。与 note 同思路：观赏位 = 相机位置 + 视线方向 × `PHOTO_VIEW_DISTANCE`，朝向每帧用 `computePhotoViewQuaternion` 重算（照片法线对准镜头 + 绕法线滚转让照片朝上 + 叠加后仰角 `PHOTO_VIEW_TILT`，再转到父级局部空间），位置/缩放/朝向同步缓动。与 note 的区别：**没有写字动画**，到观赏位后停在 `holding`，直到再次点击才 `returning` 回原位（transform 精确复位）。
+
 ### 通用机制
 
 - **点击 vs 拖拽**：mousedown→mouseup 位移 < 5px（CLICK_DRAG_THRESHOLD）才算点击，避免转视角误触。
 - **悬停光标**：命中可交互 Mesh 时 cursor=pointer。
 - **射线分发**：`interactiveMeshes` 数组 + `meshToTarget` Map，Mesh → 交互目标，traverse 绑定整棵子树。**绑定顺序即优先级**（先到先得）：cat 先于 chair 绑定，所以点猫只出气泡；点椅子其余部位仍是 chair 转身。命中判定只看 `interactiveMeshes`，其他房间模型不会挡住点击。
-- **动画驱动**：全部由渲染循环 `clock.getDelta()` 推进，正弦/缓动函数实现，**未用 gsap 等动画库**。一次性动作阶段边界数值连续，无跳变。
+- **动画驱动**：全部由渲染循环 `clock.getDelta()` 推进，正弦/缓动函数实现，**未用 gsap 等动画库**。一次性动作阶段边界数值连续，无跳变。`update(delta)` 里逐个调用各交互的 update 函数（新增交互：`updateWatering/updatePlant/updateRecord/updateCover/updateLight/updatePhoto`）。
+- **交互注册三处联动（新增交互时别漏）**：① `OBJECT_NAMES` 加后备名 + `findObject` 查找；② `bindMeshes(状态, 节点)` 把 Mesh 映射到交互目标（顺序即优先级）；③ `toggle()` 里按 `target.type` 分发 + `update()` 里调用对应 update 函数。三处缺一，交互就会「静默不生效」。
 - **复位基准**：初始 transform 在加载时记录（`initialPosition/Rotation/Scale`），物体在 Blender 里改了世界坐标也无需改代码。
 
 ---
@@ -116,14 +135,21 @@ fillIntensity: 0.3          // 补光 DirectionalLight(-5, 4, -4)，不投影
 ## 5. 待办 / 计划中
 
 - **昼夜系统**：光照随 timeOfDay（0–24）变化，围绕 NOON_BASELINE 做相对变化，夜晚渐亮室内灯，面板加时间滑块 + 自动播放开关。尚未开始。
-- **新增模型**：room.glb 已加入 cat / note / screen.001 三个可交互物体（见交互清单 #7–#9），另有若干纯展示模型；cabinet 也被更换/移动过。换模型后首件事：刷新页面回归测试**全部 9 个**交互。
+- **新增模型**：room.glb 已加入 cat / note / screen.001 / watering / plant / player / run / cover / light / photo* 等可交互物体（见交互清单 #7–#14，共 **14 个**交互）。换模型后首件事：刷新页面回归测试**全部 14 个**交互，并看控制台 `[交互] ... 子树节点名` 实测日志确认节点名没变。
+- **待微调（用户自行按实际模型调常量）**：浇花的 `WATER_POUR_AXIS/SIGN`、`WATER_EMIT_OFFSET_LOCAL`、`WATER_EMIT_DIRECTION_LOCAL`、`WATERING_HOVER_OFFSET`；唱片机 `RECORD_COVER_AXIS/SIGN`、`RECORD_SPIN_SIGN`、`PLAYER_ROTATE_ANGLE`、`RECORD_PLAYER_ROTATE_AXIS`、`RECORD_COVER_ANGLE`；相框 `PHOTO_VIEW_DISTANCE` / `PHOTO_VIEW_SCALE` / `PHOTO_VIEW_TILT`；植物 `PLANT_SHAKE_FREQUENCY`。
+- **player 旋转支点已核查通过（无需回 Blender 改原点）**：解析 room.glb 实测——player 节点原点位于唱臂**根部**（几何在节点局部 X 上跨 −1.043~+0.087，原点恰在 +X 端；局部 Z 上几何跨 0.038~0.176，即原点略低于臂体，属正常铰链偏移）；局部 Z 轴映射到世界 **+Y（竖直）**，故 `rotation.z` 就是水平面内摆动，轴选择正确；旋转后针尖位于唱盘面上方约 4mm。**曾发现方向约定问题**：按「臂指向局部 +X」算时，实际臂身朝局部 **−X**（针尖在 −X 端），算出的角度差半圈、针尖甩到唱盘反侧（距中心 0.718m）。**现已改为固定小角度**：`PLAYER_ROTATE_ANGLE=-Math.PI/18`（10°），不再做几何落点计算，方向与幅度都在该常量里调（取负 = 反向）。
 
 ## 6. 已知问题 / 踩坑记录
 
 - **节点名被 GLTFLoader 改写**：`PropertyBinding.sanitizeNodeName` 会删掉节点名里的 `.` `:` `/` `[` `]`，并把空白换成 `_`。所以 GLB 里的 `screen.001` 进场景后叫 **screen001**，用原名 `getObjectByName` 永远找不到（`OBJECT_NAMES.tv` 已同时列两个名字）。以后遇到带点的节点名都要留意。
+- **Blender 的「集合」不会导出为 glTF 节点**：`record` / `frameset` 在 GLB 里没有同名节点，其部件都是**场景根平级节点**。所以新增交互**不能**去找集合父级，只能按部件名查找（`watering` / `plant` / `player` / `run` / `cover` / `light` / 含 `photo` 的 Mesh）。做法：先解析 GLB 或看加载时的 `logSubtreeNames()` 控制台实测日志，再写 `OBJECT_NAMES` 后备名单。
+- **浇水壶的两个部件必须合成整体**：壶身与壶顶是平级节点，若只平移其中一个会「壶嘴飞走、壶身留下」。用临时 Group `wateringPivot` + `attach()`（保持世界变换）把两者挂到一起，整体动画。
+- **一次性交互的状态机必须挡重入**：`watering` 的 `floating/pouring/spraying/restoring` 期间、`plant` 的 `shaking` 期间都 `return` 忽略点击，否则连点会让位置/旋转错乱、无法复位。
+- **新增交互必须三处联动**（`OBJECT_NAMES` 查找 + `bindMeshes` 绑定 + `toggle`/`update` 分发），漏一处就静默不生效。本次实现时曾只写了状态机与 update 函数、忘了 `bindMeshes` 与 `toggle` 分发，导致点击无反应——已补齐。
 - **便签正对镜头不能用 chair 的偏航写法**：chair 那套是绕世界 Y 轴偏航，而便签纸面法线可能接近竖直，绕 Y 轴永远转不到镜头。note 改为「把纸面法线对齐到镜头方向」的四元数 slerp（详见交互 #8 说明）。
 - **观赏位不能只算一次**：纸面中心 ≠ note 节点原点，且朝向取决于节点最终位置，互相依赖；只算一次会让纸面中心停在 1.53m 而不是 1.2m。已改为迭代两次收敛（详见交互 #8 说明）。
 - **note 字形被纵向拉伸（已知，未修）**：纸面 UV 是 0~1 的 0.311m×0.433m 竖长方形，画布是正方形，所以画布被纵向拉伸 1.39 倍；而字格又按「纸面全高」来画（`rect.h` ≈ 全画布高、`cellW` ≈ 全宽/5），导致每个字母在纸上约 1:7 的细高比例，`hello` 的 e/o 看起来像细长竖椭圆。`NOTE_GLYPH_WIDTH_FIX` 只压缩了字形宽度，方向反了、治不了「太高」。若要修：让字格高度 = 字格宽度 × (纸宽/纸高)（即画布内 0.311/0.433≈0.72 倍），并把文字块垂直居中。**用户明确要求「写字逻辑不变」，故本次未改。**
+- **节点局部轴方向 ≠ 几何延伸方向（唱臂转反半圈的根因）**：用「局部 +X 当作物体朝向」来算旋转角之前，必须先用几何包围盒确认物体实际朝哪一侧伸出。本模型 `player` 的臂身在节点局部 X 上跨 −1.043~+0.087，即臂身朝局部 **−X** 伸出、针尖在 −X 端，而代码按局部 +X 算 → 角度差半圈、针尖甩到唱盘反侧（距中心 0.718m）。修法（现方案）：放弃几何落点计算，改为固定小角度常量 `PLAYER_ROTATE_ANGLE`（±10°），方向不对只需改符号。诊断手法：解析 GLB 读 POSITION 顶点，把顶点变换到节点局部空间求包围盒，看原点落在包围盒的哪一端。
 - 扇叶转轴：早期误用 `rotation.x` 并按 `rotation[axis] +=` 无基准累加，既转轴错又无法复位。已改为**只绕局部 Z 轴**、`rotation.z = initialRotationZ + angle`（Blender 确认 blades 只能绕自身局部 Z 转，x/y 绝不能动）
 - 屏幕图片颠倒：glTF 约定 flipY=false 与 TextureLoader 默认 true 冲突，已修（flipY=true）
 - 椅子转反：模型正面朝向与局部 +Z 差 180°，用 CHAIR_FACING_OFFSET=π 修正
