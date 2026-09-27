@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Three.js 房间模型</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #2b2b30;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #overlay {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 18px;
+        color: #e6e6e6;
+        letter-spacing: 2px;
+        pointer-events: none;
+      }
+      #overlay.error {
+        color: #ff8080;
+        pointer-events: auto;
+        padding: 24px;
+        text-align: center;
+        white-space: pre-wrap;
+      }
+
+      /* HTML 覆盖层：所有贴在 3D 物体上的 HTML 元素都挂在这里（不拦截鼠标，交给 canvas） */
+      #ui-layer {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 10;
+      }
+
+      /* cat 对话气泡：白底圆角 + 小尾巴 + 淡入淡出 */
+      .cat-bubble {
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform: translate(-9999px, -9999px);
+        padding: 8px 14px;
+        background: #ffffff;
+        color: #333333;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 16px;
+        line-height: 1.2;
+        white-space: nowrap;
+        border-radius: 14px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+        opacity: 0;
+        transition: opacity 0.35s ease;
+        will-change: transform, opacity;
+      }
+      .cat-bubble.visible {
+        opacity: 1;
+      }
+      /* 气泡小尾巴：指向猫头顶 */
+      .cat-bubble::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: -6px;
+        width: 0;
+        height: 0;
+        margin-left: -6px;
+        border: 6px solid transparent;
+        border-top-color: #ffffff;
+        border-bottom: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="overlay">加载中…</div>
+    <div id="ui-layer"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
