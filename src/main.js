@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import GUI from 'lil-gui';
 import { setupRoomInteractions } from './interactions.js';
+import { setupDayNight } from './daynight.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ============================================================
 // 正午基准 NOON_BASELINE —— 用户在调参面板确认的满意正午光线
@@ -60,10 +63,26 @@ scene.add(fillLight);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-// 移动太阳光后按新距离修正阴影相机 near/far，避免阴影被裁切
+// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
+// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
+// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
+// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
+let shadowBaseExtent = 5;
+// 阴影盒低仰角扩容上限（黄昏长影子不被阴影盒边缘截断；正午仰角下扩容系数恒为 1，观感不变）
+const SHADOW_EXPAND_MAX = 2;
+
+// 移动太阳光后修正阴影相机：near/far 按新距离同步；仰角越低影子越长，
+// 正交范围按 1/(2·sin仰角) 等比放大（上限 SHADOW_EXPAND_MAX），保证黄昏长影子完整延伸
 function updateSunShadowCamera() {
   const shadowCamera = sunLight.shadow.camera;
-  const extent = shadowCamera.right;
+  const dir = sunLight.position.clone().sub(controls.target);
+  const elevation = Math.asin(THREE.MathUtils.clamp(dir.y / (dir.length() || 1), -1, 1));
+  const expand = THREE.MathUtils.clamp(1 / (2 * Math.max(Math.sin(elevation), 0.01)), 1, SHADOW_EXPAND_MAX);
+  const extent = shadowBaseExtent * expand;
+  shadowCamera.left = -extent;
+  shadowCamera.right = extent;
+  shadowCamera.top = extent;
+  shadowCamera.bottom = -extent;
   const distance = sunLight.position.distanceTo(controls.target);
   shadowCamera.near = Math.max(0.1, distance - extent * 2);
   shadowCamera.far = distance + extent * 2;
@@ -72,31 +91,49 @@ function updateSunShadowCamera() {
 
 const gui = new GUI({ title: '灯光调试' });
 
+// 昼夜系统：先建立统一灯光状态（lightingState）——面板回调与时间系统都只改状态，
+// 由 updateLighting() 统一写入场景，互相不覆盖；t=12 精确回归 NOON_BASELINE
+const dayNight = setupDayNight({
+  scene,
+  renderer,
+  baseline: NOON_BASELINE,
+  lights: { sun: sunLight, fill: fillLight, hemi: hemisphereLight },
+  onSunMoved: updateSunShadowCamera,
+});
+const { lightingState, updateLighting } = dayNight;
+
+// 面板滑块全部绑定 lightingState：.listen() 让时间系统驱动时滑块跟随显示实际值，
+// 手动拖动（自动播放关闭且未拖时间滑块时）直接生效
 const envFolder = gui.addFolder('环境');
-envFolder.add(hemisphereLight, 'intensity', 0, 4, 0.05).name('环境强度');
-envFolder.add(renderer, 'toneMappingExposure', 0, 3, 0.01).name('曝光');
-envFolder
-  .addColor({ background: '#' + scene.background.getHexString() }, 'background')
-  .name('背景色')
-  .onChange((value) => scene.background.set(value));
+envFolder.add(lightingState, 'envIntensity', 0, 4, 0.05).name('环境强度').onChange(updateLighting).listen();
+envFolder.add(lightingState, 'exposure', 0, 3, 0.01).name('曝光').onChange(updateLighting).listen();
+envFolder.addColor(lightingState, 'backgroundHex').name('背景色').onChange(updateLighting).listen();
 
 const sunFolder = gui.addFolder('太阳光');
-sunFolder.add(sunLight, 'intensity', 0, 6, 0.05).name('强度');
-sunFolder
-  .addColor({ color: '#' + sunLight.color.getHexString() }, 'color')
-  .name('颜色')
-  .onChange((value) => sunLight.color.set(value));
-sunFolder.add(sunLight.position, 'x', -20, 20, 0.1).name('位置 X').onChange(updateSunShadowCamera);
-sunFolder.add(sunLight.position, 'y', 0, 20, 0.1).name('位置 Y').onChange(updateSunShadowCamera);
-sunFolder.add(sunLight.position, 'z', -20, 20, 0.1).name('位置 Z').onChange(updateSunShadowCamera);
-sunFolder.add(sunLight.shadow, 'radius', 0, 20, 0.5).name('阴影柔和度');
+sunFolder.add(lightingState, 'sunIntensity', 0, 6, 0.05).name('强度').onChange(updateLighting).listen();
+sunFolder.addColor(lightingState, 'sunColorHex').name('颜色').onChange(updateLighting).listen();
+sunFolder.add(lightingState.sunPosition, 'x', -20, 20, 0.1).name('位置 X').onChange(updateLighting).listen();
+sunFolder.add(lightingState.sunPosition, 'y', 0, 20, 0.1).name('位置 Y').onChange(updateLighting).listen();
+sunFolder.add(lightingState.sunPosition, 'z', -20, 20, 0.1).name('位置 Z').onChange(updateLighting).listen();
+sunFolder.add(lightingState, 'shadowRadius', 0, 20, 0.5).name('阴影柔和度').onChange(updateLighting).listen();
 
-gui.add(fillLight, 'intensity', 0, 3, 0.05).name('补光强度');
+gui.add(lightingState, 'fillIntensity', 0, 3, 0.05).name('补光强度').onChange(updateLighting).listen();
+
+// 「时间」分组挂在最后：timeOfDay 滑块 + 自动播放开关 + 播放速度
+dayNight.attachTimeGui(gui);
+
+// 调试入口：控制台 __dayNight.setTime(18.5) 可直接跳到某时刻查看昼夜效果
+window.__dayNight = dayNight;
 
 // 默认折叠面板；点击标题栏即可重新展开，全部调节功能保留
 gui.close();
 
+// Draco 解码器：room.glb 经过 gltf-transform 压缩，加载前必须配置解码器
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+
 const loader = new GLTFLoader();
+loader.setDRACOLoader(dracoLoader);
 loader.load(
   '/room.glb',
   (gltf) => {
@@ -127,11 +164,34 @@ loader.load(
     controls.target.copy(center);
     controls.update();
 
+    // 局部环境反射：柜顶材质 metallic=1（经射线拾取确认顶面为 Metal_Textured_white.001，
+    // 抽屉内壁为 Metal_Drawer_interior.001），PBR 金属的固有色完全来自环境反射，
+    // 无 envMap 时物理上渲染为纯黑。
+    // 仅给柜子材质单独挂 envMap（不动 scene.environment，房间其余部分光照与原始完全一致）。
+    const CABINET_TOP_MATERIALS = ['Metal_Textured_white.001', 'Metal_Drawer_interior.001'];
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const seen = new Set();
+    room.traverse((child) => {
+      if (!child.isMesh) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && CABINET_TOP_MATERIALS.includes(m.name) && !seen.has(m)) {
+          seen.add(m);
+          m.envMap = envRT.texture;
+          m.envMapIntensity = 1.0;
+          m.needsUpdate = true;
+        }
+      }
+    });
+    console.log(`柜顶材质已挂 envMap：命中 ${seen.size} 个材质实例`);
+
     // 平行光的阴影相机默认只有 ±5 的范围，按房间尺寸放大，避免阴影被裁切
     // 系数收紧到 1.2：新模型撑大包围盒后，贴图分辨率被摊薄导致阴影变硬，收紧范围可提升有效精度
     const radius = size.length() / 2;
     const lightDistance = sunLight.position.distanceTo(center);
     sunLight.target.position.copy(center);
+    shadowBaseExtent = radius * 1.2; // 供 updateSunShadowCamera 按仰角扩容用
     sunLight.shadow.camera.left = -radius * 1.2;
     sunLight.shadow.camera.right = radius * 1.2;
     sunLight.shadow.camera.top = radius * 1.2;
@@ -140,8 +200,13 @@ loader.load(
     sunLight.shadow.camera.far = lightDistance + radius * 2;
     sunLight.shadow.camera.updateProjectionMatrix();
 
-    // 初始化点击交互（独立模块），需在模型加入场景后进行
-    roomInteractions = setupRoomInteractions({ camera, canvas: renderer.domElement, room });
+    // 初始化点击交互（独立模块），需在模型加入场景后进行；
+    // controls 供 sofa 相机运镜使用（飞行期间禁用 / target 过渡到电视）
+    roomInteractions = setupRoomInteractions({ camera, controls, canvas: renderer.domElement, room });
+
+    // 昼夜系统接管室内灯联动：灯的开关 API 来自 light 交互；
+    // 自动渐亮渐灭由交互自身动画完成，用户手动点灯会被尊重（下一轮昼夜切换再接管）
+    dayNight.setLamp(roomInteractions?.lamp ?? null);
 
     overlay.style.display = 'none';
     console.log('正午基准已生效，灯光调试面板在页面右上角（默认折叠，点击标题展开），可手动调节环境强度、曝光、背景色、太阳光与补光。');
@@ -163,6 +228,7 @@ window.addEventListener('resize', () => {
 renderer.setAnimationLoop(() => {
   const delta = clock.getDelta();
   roomInteractions?.update(delta);
+  dayNight.update(delta); // 昼夜系统：自动播放推进 + updateSunByTime 单一状态源 + 室内灯联动
   controls.update();
   renderer.render(scene, camera);
 });

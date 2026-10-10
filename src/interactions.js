@@ -28,6 +28,10 @@ import * as THREE from 'three';
 //  13. light (lit)       台灯：emissive 暖黄渐变 + 暖黄 PointLight 渐变点亮，再点渐变熄灭
 //  14. photo（多张）      相框：点任意一张沿视线运到镜头前并放大铺满屏幕、正对镜头（含后仰角），
 //                        再点回位；同时只允许一张处于观赏状态
+//  15. sofa              相机运镜：点沙发飞到沙发前正对电视（target 过渡到 screen.001），
+//                        到达后电视自动开始播放（幂等联动，不写播放/材质代码）；
+//                        Esc / 再点沙发平滑飞回原视角精确复原；运镜期间 controls 禁用、
+//                        其他交互点击被忽略（sofa 与 screen.001 除外）
 // ====================================================================
 
 // ---------- 物体名称（GLB 节点名，按顺序查找，找到即用） ----------
@@ -68,6 +72,8 @@ const OBJECT_NAMES = {
   // 台灯：lit（陶瓷灯罩，发光部件）+ Object_7.001（灯座）；
   // 注意 'Object_7.001' 进场景后被 sanitizeNodeName 改成 'Object_7001'
   lightParts: ['light', 'lamp', 'lit', 'Object_7.001', 'Object_7001'],
+  // 沙发：GLB 节点名 "sofa body" 进场景后空格被 sanitizeNodeName 换成下划线 → "sofa_body"
+  sofa: ['sofa_body', 'sofa body', 'sofa'],
 };
 
 // ---------- 抽屉配置 ----------
@@ -278,6 +284,13 @@ const PHOTO_RETURN_DURATION = 0.8;       // 回到原位的时长（秒），eas
 const PHOTO_FORWARD_LOCAL = new THREE.Vector3(0, 0, 1);
 const PHOTO_UP_LOCAL = new THREE.Vector3(0, 1, 0);
 
+// ---------- 交互 15：sofa 相机运镜 ----------
+// 观赏点偏移：相机落点 = sofa 节点世界坐标 + 该偏移（世界坐标，米：X 右 / Y 上 / Z 前后），
+// 落点朝向由 target（screen.001 世界坐标）决定，所以一定正对电视；可实测后微调
+const SOFA_VIEW_OFFSET = new THREE.Vector3(0.25, 1.75, 1.0);
+// 相机飞行时长（秒）：去程与回程共用，easeInOutCubic 缓动
+const SOFA_FLIGHT_DURATION = 1.2;
+
 // ---------- screen 换图 ----------
 const SCREEN_TEXTURE_URL = '/screen.jpg';
 
@@ -297,6 +310,7 @@ const LOG_TEXTS = {
   cover: ['唱片机开盖', '唱片机合盖'],
   light: ['台灯点亮', '台灯熄灭'],
   photo: ['相框转到镜头前观赏', '相框回到墙面'],
+  sofa: ['沙发：相机飞到电视前，电视自动开始播放', '沙发：相机平滑返回原视角'],
 };
 
 function easeOutCubic(t) {
@@ -507,7 +521,7 @@ function holdShake(time) {
   return Math.sin(time * Math.PI * 2 * RING_FREQUENCY) * RING_AMPLITUDE;
 }
 
-export function setupRoomInteractions({ camera, canvas, room }) {
+export function setupRoomInteractions({ camera, controls, canvas, room }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const textureLoader = new THREE.TextureLoader();
@@ -616,6 +630,8 @@ export function setupRoomInteractions({ camera, canvas, room }) {
   room.traverse((child) => {
     if (child.isMesh && child.name.toLowerCase().includes(PHOTO_NAME_KEYWORD)) photoNodes.push(child);
   });
+  // 沙发（相机运镜交互的命中点）
+  const sofaNode = findObject(OBJECT_NAMES.sofa);
 
   [
     ['watering（浇花壶）', wateringBodyNode],
@@ -624,6 +640,7 @@ export function setupRoomInteractions({ camera, canvas, room }) {
     ['record run（唱盘）', recordRunNode],
     ['record cover（机盖）', recordCoverNode],
     ['light（台灯）', lightShadeNode],
+    ['sofa（沙发）', sofaNode],
   ].forEach(([label, node]) => {
     if (!node) console.warn(`[交互] 未找到节点：${label}（当前 GLB 中不存在该名称，相关交互不生效）`);
   });
@@ -983,20 +1000,29 @@ export function setupRoomInteractions({ camera, canvas, room }) {
     });
   }
 
+  // 幂等开关（sofa 相机运镜联动与手动点击共用同一条路径，防止状态打架）：
+  // 已在播 / 已停止 / 视频不可用时什么都不做；返回值 = 本次是否真的改变了状态
+  function tvPowerOn() {
+    if (!tvState || tvState.active || tvState.errored) return false;
+    tvState.active = true;
+    const played = tvState.video.play();
+    if (played && played.catch) played.catch(() => {}); // 自动播放被拒也不影响交互
+    applyTvTexture();
+    return true;
+  }
+
+  function tvPowerOff() {
+    if (!tvState || !tvState.active) return false;
+    tvState.active = false;
+    tvState.video.pause();
+    restoreTvTexture();
+    return true;
+  }
+
   function handleTvToggle() {
     if (!tvState) return;
-    if (tvState.active) {
-      if (tvState.errored) {
-        tvState.active = false; // 视频不可用：本次点击不生效
-        return;
-      }
-      const played = tvState.video.play();
-      if (played && played.catch) played.catch(() => {}); // 自动播放被拒也不影响交互
-      applyTvTexture();
-    } else {
-      tvState.video.pause();
-      restoreTvTexture();
-    }
+    if (tvState.active) tvPowerOff();
+    else tvPowerOn();
   }
 
   // ================= 交互 7：cat 气泡每帧跟随 =================
@@ -1889,6 +1915,106 @@ export function setupRoomInteractions({ camera, canvas, room }) {
     }
   }
 
+  // ================= 交互 15：sofa 相机运镜 =================
+  // 点击沙发 → 相机飞到沙发前（target 过渡到 screen.001，落点后拖拽以电视为中心）；
+  // 到达后调用 tvPowerOn()（幂等）自动开电视，不在这里写任何播放/纹理/材质代码；
+  // Esc / 再点沙发 → 从当前位置平滑飞回原视角精确复原。运镜期间 controls 禁用。
+  const sofaState = sofaNode && controls && {
+    type: 'sofa',
+    key: 'sofa',
+    node: sofaNode,
+    phase: 'idle', // idle | movingToView | holding | returning
+    phaseTime: 0,
+    fromPosition: new THREE.Vector3(),
+    fromTarget: new THREE.Vector3(),
+    toPosition: new THREE.Vector3(),
+    toTarget: new THREE.Vector3(),
+    savedPosition: new THREE.Vector3(), // 出发前的相机位置（回程精确复原用）
+    savedTarget: new THREE.Vector3(),   // 出发前的 controls.target
+  };
+  if (sofaNode && !controls) {
+    console.warn('[交互] 未传入 controls：sofa 相机运镜不可用');
+  } else if (sofaState) {
+    const fmt = (v) => `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
+    sofaNode.getWorldPosition(tmpVec);
+    tmpBox3.setFromObject(sofaNode).getCenter(tmpVec2);
+    tmpVec3.copy(tmpVec).add(SOFA_VIEW_OFFSET);
+    console.log(
+      `[交互] sofa 已绑定节点：${sofaNode.name}；原点 (${fmt(tmpVec)}) / 包围盒中心 (${fmt(tmpVec2)})；` +
+      `观赏点 = 原点 + SOFA_VIEW_OFFSET = (${fmt(tmpVec3)})`
+    );
+    if (tvNode) {
+      tvNode.getWorldPosition(tmpVec);
+      console.log(`[交互] sofa 运镜 target = screen.001（${tvNode.name}）世界坐标 (${fmt(tmpVec)})`);
+    }
+  }
+
+  function beginSofaView() {
+    const s = sofaState;
+    // 出发前保存原视角，Esc / 再点沙发时按它精确复原
+    s.savedPosition.copy(camera.position);
+    s.savedTarget.copy(controls.target);
+    // 观赏点 = sofa 世界坐标 + 偏移；target = screen.001 世界坐标（电视缺失时 target 不动）
+    sofaNode.getWorldPosition(s.toPosition).add(SOFA_VIEW_OFFSET);
+    if (tvNode) tvNode.getWorldPosition(s.toTarget);
+    else s.toTarget.copy(controls.target);
+    s.fromPosition.copy(camera.position);
+    s.fromTarget.copy(controls.target);
+    s.phase = 'movingToView';
+    s.phaseTime = 0;
+    controls.enabled = false; // 飞行期间禁用，防止用户中途拖拽打架
+  }
+
+  function beginSofaReturn() {
+    const s = sofaState;
+    // 回程从「当前位置」出发（观赏期间用户可能已拖拽过视角），终点是出发前保存的原视角
+    s.fromPosition.copy(camera.position);
+    s.fromTarget.copy(controls.target);
+    s.toPosition.copy(s.savedPosition);
+    s.toTarget.copy(s.savedTarget);
+    s.phase = 'returning';
+    s.phaseTime = 0;
+    controls.enabled = false;
+  }
+
+  function updateSofa(delta) {
+    const s = sofaState;
+    if (s.phase !== 'movingToView' && s.phase !== 'returning') return;
+    s.phaseTime += delta;
+    const t = Math.min(s.phaseTime / SOFA_FLIGHT_DURATION, 1);
+    const k = easeInOutCubic(t);
+    // 位置与 target 同时插值：渲染循环里 controls.update() 会按新 target lookAt，
+    // 相机一路平滑看向电视，不会出现视角突变
+    camera.position.lerpVectors(s.fromPosition, s.toPosition, k);
+    controls.target.lerpVectors(s.fromTarget, s.toTarget, k);
+    if (t < 1) return;
+    controls.enabled = true; // 到位后恢复拖拽
+    if (s.phase === 'movingToView') {
+      camera.position.copy(s.toPosition);
+      controls.target.copy(s.toTarget);
+      s.phase = 'holding';
+      s.phaseTime = 0;
+      // 到达观赏点自动开电视（幂等：已在播则什么都不做）；
+      // 离开沙发视角时不调 tvPowerOff——电视状态独立，由用户点 screen.001 控制
+      tvPowerOn();
+    } else {
+      // 精确复原：lerp 末端可能差 1 ulp 浮点误差，落定时按出发前保存值原样写回
+      camera.position.copy(s.savedPosition);
+      controls.target.copy(s.savedTarget);
+      s.phase = 'idle';
+      s.phaseTime = 0;
+    }
+  }
+
+  // Esc：观赏中或去程途中 → 从当前位置平滑飞回原视角；回程途中按了也忽略
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !sofaState) return;
+    if (sofaState.phase === 'movingToView' || sofaState.phase === 'holding') {
+      beginSofaReturn();
+      console.log(`[交互] ${LOG_TEXTS.sofa[1]}（Esc）`);
+    }
+  });
+
   // ---------- 射线拾取：mesh → 交互目标 ----------
   const interactiveMeshes = [];
   const meshToTarget = new Map();
@@ -1925,6 +2051,7 @@ export function setupRoomInteractions({ camera, canvas, room }) {
   bindMeshes(coverState, recordCoverNode);      // 机盖：独立开关
   lightHitNodes.forEach((node) => bindMeshes(lightState, node)); // 台灯：灯罩 + 灯座都算命中区
   photoStates.forEach((state) => bindMeshes(state, state.node)); // 相框：每张照片独立命中
+  bindMeshes(sofaState, sofaNode); // 沙发：相机运镜（pillow 等先绑的物体若挡在射线前方仍优先触发）
 
   // ---------- 点击 vs 拖拽判定 + 悬停光标 ----------
   let downPosition = null;
@@ -1971,6 +2098,23 @@ export function setupRoomInteractions({ camera, canvas, room }) {
 
   // ---------- 开关切换 / 动作触发 ----------
   function toggle(target) {
+    // 相机运镜（去程 / 回程）期间忽略其他交互物体的点击（防止飞一半又触发枕头飘起来
+    // 这类混乱），但 sofa 本身与 screen.001（tv）仍允许
+    const sofaFlying = sofaState
+      && (sofaState.phase === 'movingToView' || sofaState.phase === 'returning');
+    if (sofaFlying && target !== sofaState && target !== tvState) return;
+    // sofa：相机运镜状态机。idle 点击 = 飞往电视前；holding 点击 = 返回原视角；
+    // 飞行途中（movingToView / returning）点击沙发本身不重入
+    if (target.type === 'sofa') {
+      if (target.phase === 'idle') {
+        beginSofaView();
+        console.log(`[交互] ${LOG_TEXTS.sofa[0]}`);
+      } else if (target.phase === 'holding') {
+        beginSofaReturn();
+        console.log(`[交互] ${LOG_TEXTS.sofa[1]}`);
+      }
+      return;
+    }
     // pillow / clock：一次性动作（上浮→悬停→自动落回）。
     // rising/holding/falling 期间点击一律忽略，防止连点导致重入、位置错乱
     if (target.type === 'oneshot') {
@@ -2013,14 +2157,16 @@ export function setupRoomInteractions({ camera, canvas, room }) {
       togglePhoto(target);
       return;
     }
-    target.active = !target.active;
     if (target === screenState) {
+      target.active = !target.active;
       handleScreenToggle();
     } else if (target === tvState) {
+      // active 翻转收敛在幂等开关内部（sofa 联动与手动点击同一条路径），
+      // 视频不可用时 tvPowerOn 直接拒绝、active 保持 false，日志按最终状态打
       handleTvToggle();
-      // 视频不可用时 handleTvToggle 会把 active 复位，这里按最终状态打日志
       console.log(`[交互] ${LOG_TEXTS.tv[target.active ? 0 : 1]}`);
     } else {
+      target.active = !target.active;
       if (target === fanState) captureFanTransition();
       if (target === recordState) captureRecordTransition();
       const texts = LOG_TEXTS[target.key];
@@ -2352,7 +2498,20 @@ export function setupRoomInteractions({ camera, canvas, room }) {
     if (coverState) updateCover(delta);
     if (lightState) updateLight(delta);
     photoStates.forEach((state) => updatePhoto(state, delta));
+    if (sofaState) updateSofa(delta);
   }
 
-  return { update };
+  return {
+    update,
+    // 台灯开关接口（供昼夜系统联动调用）：setOn 只翻转开关状态，
+    // 渐亮渐灭仍由 updateLight 每帧动画完成，与手动点击同一条路径，交互行为不变
+    lamp: lightState
+      ? {
+          isOn: () => lightState.active,
+          setOn: (on) => {
+            if (lightState.active !== on) lightState.active = on;
+          },
+        }
+      : null,
+  };
 }
