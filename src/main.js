@@ -5,7 +5,6 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import GUI from 'lil-gui';
 import { setupRoomInteractions } from './interactions.js';
 import { setupDayNight } from './daynight.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mountLoadingProgress } from './loading-progress.js';
 
 // ============================================================
@@ -168,33 +167,8 @@ loader.load(
     controls.target.copy(center);
     controls.update();
 
-    // 局部环境反射：柜顶材质 metallic=1（经射线拾取确认顶面为 Metal_Textured_white.001，
-    // 抽屉内壁为 Metal_Drawer_interior.001），PBR 金属的固有色完全来自环境反射，
-    // 无 envMap 时物理上渲染为纯黑。
-    // 仅给柜子材质单独挂 envMap（不动 scene.environment，房间其余部分光照与原始完全一致）。
-    const CABINET_TOP_MATERIALS = ['Metal_Textured_white.001', 'Metal_Drawer_interior.001'];
-    // 柜体压暗乘数：柜体贴图本身是全房最浅的哑光面（约 #c8c8c8），正午基准下接近过曝发白；
-    // 只把带贴图的柜体材质乘 0.75 压暗，抽屉内壁（金属反射）与其余场景不动。
-    // 实测对比：1.0 过曝 → 0.75 自然 → 0.65 偏暗沉
-    const CABINET_BODY_DARKEN = 0.75;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    const seen = new Set();
-    room.traverse((child) => {
-      if (!child.isMesh) return;
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      for (const m of mats) {
-        if (m && CABINET_TOP_MATERIALS.includes(m.name) && !seen.has(m)) {
-          seen.add(m);
-          m.envMap = envRT.texture;
-          m.envMapIntensity = 1.0;
-          // 压暗柜体：只乘带贴图的柜身（贴图本身过浅），金属内壁不动
-          if (m.map) m.color.setScalar(CABINET_BODY_DARKEN);
-          m.needsUpdate = true;
-        }
-      }
-    });
-    console.log(`柜顶材质已挂 envMap：命中 ${seen.size} 个材质实例`);
+    // 柜子材质保持 room.glb 原始状态：不挂 envMap、不做任何压暗处理。
+    // （此前曾单独给柜子材质挂局部 envMap + 0.75 压暗，现已移除，完全使用 GLB 自带材质。）
 
     // 平行光的阴影相机默认只有 ±5 的范围，按房间尺寸放大，避免阴影被裁切
     // 系数收紧到 1.2：新模型撑大包围盒后，贴图分辨率被摊薄导致阴影变硬，收紧范围可提升有效精度
@@ -223,20 +197,11 @@ loader.load(
 
     console.log('正午基准已生效，灯光调试面板在页面右上角（默认折叠，点击标题展开），可手动调节环境强度、曝光、背景色、太阳光与补光。');
 
-    // 调试钩子（仅开发环境）：暴露场景 / 渲染器 / 柜子材质，便于控制台做消融实验
+    // 调试钩子（仅开发环境）：暴露场景 / 渲染器 / 灯光，便于控制台做消融实验
     if (import.meta.env.DEV) {
-      const cabinetMats = [];
-      room.traverse((child) => {
-        if (!child.isMesh) return;
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        for (const m of mats) {
-          if (m && CABINET_TOP_MATERIALS.includes(m.name) && !cabinetMats.includes(m)) cabinetMats.push(m);
-        }
-      });
       window.__dbg = {
         scene, renderer, camera, room, controls,
         sun: sunLight, fill: fillLight, hemi: hemisphereLight,
-        cabinetMats,
         listMaterials: () => {
           const out = new Map();
           room.traverse((c) => {
