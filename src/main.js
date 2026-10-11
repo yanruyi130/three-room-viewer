@@ -173,6 +173,10 @@ loader.load(
     // 无 envMap 时物理上渲染为纯黑。
     // 仅给柜子材质单独挂 envMap（不动 scene.environment，房间其余部分光照与原始完全一致）。
     const CABINET_TOP_MATERIALS = ['Metal_Textured_white.001', 'Metal_Drawer_interior.001'];
+    // 柜体压暗乘数：柜体贴图本身是全房最浅的哑光面（约 #c8c8c8），正午基准下接近过曝发白；
+    // 只把带贴图的柜体材质乘 0.75 压暗，抽屉内壁（金属反射）与其余场景不动。
+    // 实测对比：1.0 过曝 → 0.75 自然 → 0.65 偏暗沉
+    const CABINET_BODY_DARKEN = 0.75;
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     const seen = new Set();
@@ -184,6 +188,8 @@ loader.load(
           seen.add(m);
           m.envMap = envRT.texture;
           m.envMapIntensity = 1.0;
+          // 压暗柜体：只乘带贴图的柜身（贴图本身过浅），金属内壁不动
+          if (m.map) m.color.setScalar(CABINET_BODY_DARKEN);
           m.needsUpdate = true;
         }
       }
@@ -216,6 +222,47 @@ loader.load(
     loadingProgress.finish();
 
     console.log('正午基准已生效，灯光调试面板在页面右上角（默认折叠，点击标题展开），可手动调节环境强度、曝光、背景色、太阳光与补光。');
+
+    // 调试钩子（仅开发环境）：暴露场景 / 渲染器 / 柜子材质，便于控制台做消融实验
+    if (import.meta.env.DEV) {
+      const cabinetMats = [];
+      room.traverse((child) => {
+        if (!child.isMesh) return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (m && CABINET_TOP_MATERIALS.includes(m.name) && !cabinetMats.includes(m)) cabinetMats.push(m);
+        }
+      });
+      window.__dbg = {
+        scene, renderer, camera, room, controls,
+        sun: sunLight, fill: fillLight, hemi: hemisphereLight,
+        cabinetMats,
+        listMaterials: () => {
+          const out = new Map();
+          room.traverse((c) => {
+            if (!c.isMesh) return;
+            const ms = Array.isArray(c.material) ? c.material : [c.material];
+            for (const m of ms) {
+              if (!m) continue;
+              if (!out.has(m.name)) out.set(m.name, { count: 0, sample: m });
+              out.get(m.name).count++;
+            }
+          });
+          return [...out.entries()].map(([name, v]) => ({
+            name,
+            count: v.count,
+            metalness: v.sample.metalness,
+            roughness: v.sample.roughness,
+            hasEnvMap: !!v.sample.envMap,
+            envMapIntensity: v.sample.envMapIntensity,
+            emissive: v.sample.emissive ? '#' + v.sample.emissive.getHexString() : null,
+            emissiveIntensity: v.sample.emissiveIntensity,
+            color: v.sample.color ? '#' + v.sample.color.getHexString() : null,
+            map: !!v.sample.map,
+          }));
+        },
+      };
+    }
   },
   (evt) => {
     // 传输进度：room.glb 是本项目最大的资源，多数时间都花在这里
