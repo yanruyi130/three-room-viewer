@@ -6,6 +6,7 @@ import GUI from 'lil-gui';
 import { setupRoomInteractions } from './interactions.js';
 import { setupDayNight } from './daynight.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mountLoadingProgress } from './loading-progress.js';
 
 // ============================================================
 // 正午基准 NOON_BASELINE —— 用户在调参面板确认的满意正午光线
@@ -23,6 +24,12 @@ const NOON_BASELINE = {
 };
 
 const overlay = document.getElementById('overlay');
+
+// 加载进度：手绘风进度条（模块内部用 requestAnimationFrame 自绘，外部只管喂进度）
+const loadingProgress = mountLoadingProgress(overlay);
+loadingProgress.setIndeterminate();
+// 控制台可 __loading.setProgress(0.4) 手动预览进度效果（仅在加载完成前有效）
+window.__loading = loadingProgress;
 
 const clock = new THREE.Clock();
 let roomInteractions = null;
@@ -205,14 +212,31 @@ loader.load(
     // 自动渐亮渐灭由交互自身动画完成，用户手动点灯会被尊重（下一轮昼夜切换再接管）
     dayNight.setLamp(roomInteractions?.lamp ?? null);
 
-    overlay.style.display = 'none';
+    // 交互初始化完成、模型已就位，收起加载进度（补满 → 短暂停留 → 整层淡出）
+    loadingProgress.finish();
+
     console.log('正午基准已生效，灯光调试面板在页面右上角（默认折叠，点击标题展开），可手动调节环境强度、曝光、背景色、太阳光与补光。');
   },
-  undefined,
+  (evt) => {
+    // 传输进度：room.glb 是本项目最大的资源，多数时间都花在这里
+    if (evt && evt.total > 0) {
+      loadingProgress.setProgress(evt.loaded / evt.total);
+    }
+  },
   (error) => {
     console.error('加载 /room.glb 失败：', error);
-    overlay.textContent = `模型加载失败：${error?.message ?? '未知错误，请按 F12 打开控制台查看详情'}`;
-    overlay.classList.add('error');
+    const message = `模型加载失败：${error?.message ?? '未知错误，请按 F12 打开控制台查看详情'}`;
+    // 加载层可能已被移除（正常流程）或仍在（异常时），两种情况都要能报错
+    const failed = loadingProgress.fail ? loadingProgress.fail(message) : null;
+    if (!failed) {
+      const el = document.getElementById('overlay') || document.body;
+      el.textContent = message;
+      el.classList?.add('error');
+      if (el.style) {
+        el.style.display = 'flex';
+        el.style.background = '#ffffff';
+      }
+    }
   }
 );
 

@@ -15,31 +15,48 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #2b2b30;
+        /* 加载期底色（#overlay 会盖住它）；加载层白底，这里的深色只在极端情况下露出 */
+        background: #ffffff;
       }
       canvas {
         display: block;
         width: 100%;
         height: 100%;
       }
+      /* 加载层：白底、不透明、盖住整个页面（含 3D 画布），
+         模型与交互全部就绪后才整层淡出，用户看不到"半成品"的交互页 */
       #overlay {
         position: fixed;
         inset: 0;
+        z-index: 100;
+        background: #ffffff;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-        font-size: 18px;
-        color: #e6e6e6;
-        letter-spacing: 2px;
-        pointer-events: none;
+        pointer-events: auto;
       }
       #overlay.error {
-        color: #ff8080;
-        pointer-events: auto;
+        color: #d84a4a;
         padding: 24px;
         text-align: center;
         white-space: pre-wrap;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 16px;
+        line-height: 1.6;
+      }
+
+      /* 加载进度：手绘蜡笔风细线（canvas 逐帧抖动）
+         —— 加载层始终白底盖住页面；画完后整层淡出并从文档流移除（display:none），
+            交互页面里不会再残留任何进度条元素。 */
+      #overlay.loading {
+        flex-direction: column;
+        transition: opacity 0.5s ease;
+      }
+      #overlay.loading.fade-out {
+        opacity: 0;
+      }
+      #overlay .draw-progress {
+        display: block;
       }
 
       /* HTML 覆盖层：所有贴在 3D 物体上的 HTML 元素都挂在这里（不拦截鼠标，交给 canvas） */
@@ -89,7 +106,9 @@
     </style>
   </head>
   <body>
-    <div id="overlay">加载中…</div>
+    <div id="overlay" class="loading">
+      <canvas class="draw-progress" width="768" height="120" aria-hidden="true"></canvas>
+    </div>
     <div id="ui-layer"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
