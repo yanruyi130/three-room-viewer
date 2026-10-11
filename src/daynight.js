@@ -186,9 +186,17 @@ export function setupDayNight({ scene, renderer, baseline, lights, onSunMoved })
     sun.shadow.radius = lightingState.shadowRadius;
   }
 
-  // ---------- 太阳弧线几何（圆心 = 阴影目标即房间中心，方位沿正午方向延伸，半径全天恒定） ----------
+  // ---------- 太阳弧线几何（圆心 = 阴影目标即房间中心，半径全天恒定） ----------
+  // 方位角模型：太阳不再固定在同一方位，而是随时间沿「东 → 南 → 西」扫过，
+  // 这样一天中影子方向和长短都会变（东升西落的真实观感）。
+  //   7:00  → 方位角 = 正午方位 - AZIMUTH_SWEEP（偏东）
+  //   12:00 → 方位角 = 正午方位（精确回归 NOON_BASELINE，正午观感不变）
+  //   17:00 → 方位角 = 正午方位 + AZIMUTH_SWEEP（偏西）
+  // 方位角绕 Y 轴旋转：dir = (sin(θ), 0, cos(θ))，θ 增大 = 顺时针俯视（东→南→西）。
+  // 半径恒定不变 → 阴影相机 near/far 全天依然有效（不会因低角度被裁切）。
+  const AZIMUTH_SWEEP = THREE.MathUtils.degToRad(62); // 正午两侧最大方位偏角（度）
   const arcCenter = new THREE.Vector3();
-  const arc = { dirX: 0, dirZ: 0, radius: 0, noonElev: 0 };
+  const arc = { dirX: 0, dirZ: 0, radius: 0, noonElev: 0, noonAzimuth: 0 };
   function computeArc() {
     arcCenter.copy(sun.target.position);
     const dx = baseline.sunPosition.x - arcCenter.x;
@@ -198,7 +206,27 @@ export function setupDayNight({ scene, renderer, baseline, lights, onSunMoved })
     arc.dirX = dx / horiz;
     arc.dirZ = dz / horiz;
     arc.radius = Math.hypot(horiz, dy);
-    arc.noonElev = Math.atan2(dy, horiz);
+    // 注意：atan2 返回弧度，而关键帧里的 elev 用「度」，这里必须转成度，
+    // 否则上午/下午的仰角插值会把太阳压到地平线附近（影子方向/长度的真凶）
+    arc.noonElev = THREE.MathUtils.radToDeg(Math.atan2(dy, horiz));
+    // 正午方位角：从基准太阳位置反推（atan2(x, z) 得到绕 Y 轴的角度）
+    arc.noonAzimuth = Math.atan2(arc.dirX, arc.dirZ);
+  }
+
+  // 时刻 → 方位偏移量（弧度）：正午为 0，两端 ±AZIMUTH_SWEEP。
+  // 用 sin 曲线，正午处斜率为 0，保证 t=12 附近方位变化平滑、且精确过 0。
+  function azimuthOffsetAt(t) {
+    if (t >= DAWN_END && t <= DAY_END) {
+      // 白天：7→12 由 -1 平滑升到 0；12→17 由 0 平滑升到 +1
+      const w = t < NOON_TIME
+        ? -Math.cos(((t - DAWN_END) / (NOON_TIME - DAWN_END)) * (Math.PI / 2))
+        : Math.cos(((DAY_END - t) / (DAY_END - NOON_TIME)) * (Math.PI / 2));
+      return w * AZIMUTH_SWEEP;
+    }
+    // 白天之外（黎明 / 黄昏 / 夜晚）：保持在白天两端之外继续外推，避免跳变。
+    // 黎明（5–7）延续偏东端，黄昏（17–19.5）延续偏西端。
+    if (t < DAWN_END) return -AZIMUTH_SWEEP;
+    return AZIMUTH_SWEEP;
   }
 
   // ---------- 时刻 → 太阳参数（比例 / 仰角 / 颜色） ----------
@@ -247,13 +275,14 @@ export function setupDayNight({ scene, renderer, baseline, lights, onSunMoved })
     getSunParams(t);
     lightingState.sunIntensity = baseline.sunIntensity * sunParams.ratio;
     lightingState.sunColorHex = '#' + sunParams.color.getHexString();
-    // 太阳沿弧线移动：仰角决定高低，方位恒为正午方向（半径恒定 → 阴影相机 near/far 全天有效）
+    // 太阳沿弧线移动：仰角决定高低，方位角随时间沿东→南→西扫过（半径恒定 → 阴影相机 near/far 全天有效）
     const e = THREE.MathUtils.degToRad(sunParams.elev);
+    const az = arc.noonAzimuth + azimuthOffsetAt(t);
     const horiz = arc.radius * Math.cos(e);
     lightingState.sunPosition.set(
-      arcCenter.x + horiz * arc.dirX,
+      arcCenter.x + horiz * Math.sin(az),
       arcCenter.y + arc.radius * Math.sin(e),
-      arcCenter.z + horiz * arc.dirZ,
+      arcCenter.z + horiz * Math.cos(az),
     );
     if (t === NOON_TIME) {
       // 正午锚点：精确回归 NOON_BASELINE，消除三角函数往返的浮点误差
