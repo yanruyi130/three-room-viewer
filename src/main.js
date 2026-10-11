@@ -64,9 +64,6 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
 // 阴影正交盒基准半径（模型加载后按房间尺寸更新）
-// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
-// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
-// 阴影正交盒基准半径（模型加载后按房间尺寸更新）
 let shadowBaseExtent = 5;
 // 阴影盒低仰角扩容上限（黄昏长影子不被阴影盒边缘截断；正午仰角下扩容系数恒为 1，观感不变）
 const SHADOW_EXPAND_MAX = 2;

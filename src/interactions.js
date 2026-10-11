@@ -28,7 +28,7 @@ import * as THREE from 'three';
 //  13. light (lit)       台灯：emissive 暖黄渐变 + 暖黄 PointLight 渐变点亮，再点渐变熄灭
 //  14. photo（多张）      相框：点任意一张沿视线运到镜头前并放大铺满屏幕、正对镜头（含后仰角），
 //                        再点回位；同时只允许一张处于观赏状态
-//  15. sofa              相机运镜：点沙发飞到沙发前正对电视（target 过渡到 screen.001），
+//  15. sofa              相机运镜：点沙发飞到电视前斜侧观赏位（target = screen.001 + 偏移），
 //                        到达后电视自动开始播放（幂等联动，不写播放/材质代码）；
 //                        Esc / 再点沙发平滑飞回原视角精确复原；运镜期间 controls 禁用、
 //                        其他交互点击被忽略（sofa 与 screen.001 除外）
@@ -285,9 +285,13 @@ const PHOTO_FORWARD_LOCAL = new THREE.Vector3(0, 0, 1);
 const PHOTO_UP_LOCAL = new THREE.Vector3(0, 1, 0);
 
 // ---------- 交互 15：sofa 相机运镜 ----------
-// 观赏点偏移：相机落点 = sofa 节点世界坐标 + 该偏移（世界坐标，米：X 右 / Y 上 / Z 前后），
-// 落点朝向由 target（screen.001 世界坐标）决定，所以一定正对电视；可实测后微调
-const SOFA_VIEW_OFFSET = new THREE.Vector3(0.25, 1.75, 1.0);
+// 观赏点偏移：相机落点 = sofa 节点世界坐标 + 该偏移（世界坐标，米：X 右 / Y 上 / Z 前后）。
+// 实测调校：比旧落点更靠前、更贴沙发靠背、更低，且 target 略偏右——
+// 落点画面 = 电视正视
+const SOFA_VIEW_OFFSET = new THREE.Vector3(0.4, 1.5, -0.35);
+// target 偏移：落点视线中心 = 电视节点原点 + 该偏移（电视包围盒中心略偏右下，
+// 让电视居于画面左侧、唱片机货架进入右缘）
+const SOFA_TARGET_OFFSET = new THREE.Vector3(0.05, 0.13, -0.08);
 // 相机飞行时长（秒）：去程与回程共用，easeInOutCubic 缓动
 const SOFA_FLIGHT_DURATION = 1.2;
 
@@ -1945,7 +1949,7 @@ export function setupRoomInteractions({ camera, controls, canvas, room }) {
     );
     if (tvNode) {
       tvNode.getWorldPosition(tmpVec);
-      console.log(`[交互] sofa 运镜 target = screen.001（${tvNode.name}）世界坐标 (${fmt(tmpVec)})`);
+      console.log(`[交互] sofa 运镜 target = screen.001（${tvNode.name}）原点 (${fmt(tmpVec)}) + SOFA_TARGET_OFFSET`);
     }
   }
 
@@ -1954,9 +1958,9 @@ export function setupRoomInteractions({ camera, controls, canvas, room }) {
     // 出发前保存原视角，Esc / 再点沙发时按它精确复原
     s.savedPosition.copy(camera.position);
     s.savedTarget.copy(controls.target);
-    // 观赏点 = sofa 世界坐标 + 偏移；target = screen.001 世界坐标（电视缺失时 target 不动）
+    // 观赏点 = sofa 世界坐标 + 偏移；target = 电视节点原点 + 偏移（电视缺失时 target 不动）
     sofaNode.getWorldPosition(s.toPosition).add(SOFA_VIEW_OFFSET);
-    if (tvNode) tvNode.getWorldPosition(s.toTarget);
+    if (tvNode) tvNode.getWorldPosition(s.toTarget).add(SOFA_TARGET_OFFSET);
     else s.toTarget.copy(controls.target);
     s.fromPosition.copy(camera.position);
     s.fromTarget.copy(controls.target);
