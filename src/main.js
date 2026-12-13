@@ -139,7 +139,7 @@ dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 loader.load(
-  `${import.meta.env.BASE_URL}room.glb`,
+  document.getElementById('room-model-preload').href,
   (gltf) => {
     const room = gltf.scene;
 
