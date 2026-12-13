@@ -23,6 +23,8 @@ const NOON_BASELINE = {
 };
 
 const overlay = document.getElementById('overlay');
+const modelPreload = document.getElementById('room-model-preload');
+const mobileProfile = modelPreload.dataset.profile === 'mobile';
 
 // 加载进度：手绘风进度条（模块内部用 requestAnimationFrame 自绘，外部只管喂进度）
 const loadingProgress = mountLoadingProgress(overlay);
@@ -41,7 +43,7 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 camera.position.set(5, 4, 6);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobileProfile ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 // NoToneMapping 下 toneMappingExposure 不生效，曝光滑杆依赖 toneMapping
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -57,9 +59,10 @@ scene.add(hemisphereLight);
 const sunLight = new THREE.DirectionalLight(NOON_BASELINE.sunColor, NOON_BASELINE.sunIntensity);
 sunLight.position.set(NOON_BASELINE.sunPosition.x, NOON_BASELINE.sunPosition.y, NOON_BASELINE.sunPosition.z);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(4096, 4096);
+const shadowSize = mobileProfile ? 2048 : 4096;
+sunLight.shadow.mapSize.set(shadowSize, shadowSize);
 sunLight.shadow.radius = NOON_BASELINE.shadowRadius;
-sunLight.shadow.normalBias = 0.02;
+sunLight.shadow.normalBias = mobileProfile ? 0.04 : 0.02;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
@@ -139,7 +142,7 @@ dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 loader.load(
-  document.getElementById('room-model-preload').href,
+  modelPreload.href,
   (gltf) => {
     const room = gltf.scene;
 

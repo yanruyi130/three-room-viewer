@@ -4,7 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Three.js 房间模型</title>
-    <link id="room-model-preload" rel="preload" href="%BASE_URL%room.glb?v=18fa1e3a8e42" as="fetch" crossorigin />
+    <link id="room-model-preload" rel="preload" as="fetch" crossorigin
+      data-desktop="%BASE_URL%room.glb?v=__ROOM_MODEL_VERSION__"
+      data-mobile="%BASE_URL%room-mobile.glb?v=__ROOM_MOBILE_MODEL_VERSION__" />
+    <script>
+      {
+        const preload = document.getElementById('room-model-preload');
+        const mobile = matchMedia('(max-width: 640px), (pointer: coarse) and (max-width: 1024px)').matches;
+        preload.dataset.profile = mobile ? 'mobile' : 'desktop';
+        preload.href = mobile ? preload.dataset.mobile : preload.dataset.desktop;
+      }
+    </script>
     <link rel="preload" href="%BASE_URL%draco/draco_wasm_wrapper.js" as="fetch" crossorigin />
     <link rel="preload" href="%BASE_URL%draco/draco_decoder.wasm" as="fetch" crossorigin />
     <style>
