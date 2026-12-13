@@ -263,7 +263,7 @@ export function mountLoadingProgress(overlay) {
       overlay.classList.remove('loading', 'fade-out');
       // 彻底移出文档流；卸载后 canvas 与动画都不再存在
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-    }, 520);
+    }, 180);
   }
 
   return {
@@ -278,7 +278,7 @@ export function mountLoadingProgress(overlay) {
     },
     finish(options = {}) {
       if (disposed || finished) return;
-      const { duration = 500, holdMs = 160 } = options;
+      const { duration = 120, holdMs = 0 } = options;
       indeterminate = false;
       ratio = 1;
 

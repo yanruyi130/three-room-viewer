@@ -182,7 +182,7 @@ const NOTE_FLIP_FACE = false;
 const NOTE_VIEW_TILT = 0.21;
 
 // ---------- 交互 9：tv 视频贴图 ----------
-const TV_VIDEO_URL = '/tv.mp4';             // 电视播放的视频（缺失时控制台提示，不崩溃）
+const TV_VIDEO_URL = `${import.meta.env.BASE_URL}tv.mp4`;             // 电视播放的视频（缺失时控制台提示，不崩溃）
 const TV_TEXTURE_FLIP_Y = true;             // 与 screen 一致；若画面上下颠倒改成 false
 const TV_FIT_UV_RECT = true;                // 把视频铺满屏幕的 UV 子区域，避免只显示视频一角
 
@@ -296,7 +296,7 @@ const SOFA_TARGET_OFFSET = new THREE.Vector3(0.05, 0.13, -0.08);
 const SOFA_FLIGHT_DURATION = 1.2;
 
 // ---------- screen 换图 ----------
-const SCREEN_TEXTURE_URL = '/screen.jpg';
+const SCREEN_TEXTURE_URL = `${import.meta.env.BASE_URL}screen.jpg`;
 
 // 点击时的控制台提示文案（一次性动作为字符串，开关式为 [开启, 关闭])
 const LOG_TEXTS = {
@@ -921,11 +921,10 @@ export function setupRoomInteractions({ camera, controls, canvas, room }) {
   };
   if (tvState) {
     const video = document.createElement('video');
-    video.src = TV_VIDEO_URL;
     video.loop = true;
     video.muted = true;          // 静音才能自动播放（浏览器策略）
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = 'none';
     video.style.display = 'none';
     document.body.appendChild(video);
 
@@ -953,6 +952,9 @@ export function setupRoomInteractions({ camera, controls, canvas, room }) {
     }
     videoTexture.needsUpdate = true;
 
+    video.addEventListener('playing', () => {
+      if (tvState.active) applyTvTexture();
+    });
     video.addEventListener('canplay', () => {
       tvState.errored = false;
     });
@@ -1009,9 +1011,9 @@ export function setupRoomInteractions({ camera, controls, canvas, room }) {
   function tvPowerOn() {
     if (!tvState || tvState.active || tvState.errored) return false;
     tvState.active = true;
+    if (!tvState.video.hasAttribute('src')) tvState.video.src = TV_VIDEO_URL;
     const played = tvState.video.play();
     if (played && played.catch) played.catch(() => {}); // 自动播放被拒也不影响交互
-    applyTvTexture();
     return true;
   }
 

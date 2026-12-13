@@ -32,6 +32,7 @@ window.__loading = loadingProgress;
 
 const clock = new THREE.Clock();
 let roomInteractions = null;
+let revealRoomOnRender = false;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(NOON_BASELINE.backgroundColor);
@@ -133,12 +134,12 @@ gui.close();
 
 // Draco 解码器：room.glb 经过 gltf-transform 压缩，加载前必须配置解码器
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+dracoLoader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
 
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 loader.load(
-  '/room.glb',
+  `${import.meta.env.BASE_URL}room.glb`,
   (gltf) => {
     const room = gltf.scene;
 
@@ -192,8 +193,8 @@ loader.load(
     // 自动渐亮渐灭由交互自身动画完成，用户手动点灯会被尊重（下一轮昼夜切换再接管）
     dayNight.setLamp(roomInteractions?.lamp ?? null);
 
-    // 交互初始化完成、模型已就位，收起加载进度（补满 → 短暂停留 → 整层淡出）
-    loadingProgress.finish();
+    // 房间的首帧渲染完成后收起加载层。
+    revealRoomOnRender = true;
 
     console.log('正午基准已生效，灯光调试面板在页面右上角（默认折叠，点击标题展开），可手动调节环境强度、曝光、背景色、太阳光与补光。');
 
@@ -264,4 +265,8 @@ renderer.setAnimationLoop(() => {
   dayNight.update(delta); // 昼夜系统：自动播放推进 + updateSunByTime 单一状态源 + 室内灯联动
   controls.update();
   renderer.render(scene, camera);
+  if (revealRoomOnRender) {
+    revealRoomOnRender = false;
+    loadingProgress.finish();
+  }
 });

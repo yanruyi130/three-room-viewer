@@ -4,6 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Three.js 房间模型</title>
+    <link rel="preload" href="%BASE_URL%room.glb" as="fetch" crossorigin />
+    <link rel="preload" href="%BASE_URL%draco/draco_wasm_wrapper.js" as="fetch" crossorigin />
+    <link rel="preload" href="%BASE_URL%draco/draco_decoder.wasm" as="fetch" crossorigin />
     <style>
       * {
         margin: 0;
@@ -50,7 +53,7 @@
             交互页面里不会再残留任何进度条元素。 */
       #overlay.loading {
         flex-direction: column;
-        transition: opacity 0.5s ease;
+        transition: opacity 0.16s ease;
       }
       #overlay.loading.fade-out {
         opacity: 0;
