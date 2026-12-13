@@ -33,6 +33,7 @@ window.__loading = loadingProgress;
 const clock = new THREE.Clock();
 let roomInteractions = null;
 let revealRoomOnRender = false;
+let cabinetWallMaterial = null;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(NOON_BASELINE.backgroundColor);
@@ -147,6 +148,7 @@ loader.load(
       if (child.isMesh) {
         child.castShadow = true;
         child.receiveShadow = true;
+        if (child.material?.name === 'Cabinet exterior white') cabinetWallMaterial = child.material;
       }
     });
     scene.add(room);
@@ -264,6 +266,9 @@ renderer.setAnimationLoop(() => {
   roomInteractions?.update(delta);
   dayNight.update(delta); // 昼夜系统：自动播放推进 + updateSunByTime 单一状态源 + 室内灯联动
   controls.update();
+  if (cabinetWallMaterial) {
+    cabinetWallMaterial.emissiveIntensity = THREE.MathUtils.clamp(sunLight.intensity / NOON_BASELINE.sunIntensity, 0, 1);
+  }
   renderer.render(scene, camera);
   if (revealRoomOnRender) {
     revealRoomOnRender = false;
